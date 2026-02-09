@@ -15,6 +15,8 @@ CREATE TYPE scraping_tool AS ENUM (
     'SELENIUM'
 );
 
+CREATE TYPE user_role AS ENUM ('admin', 'user');
+
 -- Scraper Runs Table
 CREATE TABLE IF NOT EXISTS scraper_runs_metadata (
     id UUID PRIMARY KEY,
@@ -36,6 +38,17 @@ CREATE TABLE IF NOT EXISTS scraper_runs_metadata (
 CREATE TABLE IF NOT EXISTS products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     url TEXT UNIQUE NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP
+);
+
+-- Users Table
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role user_role NOT NULL DEFAULT 'user',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP
@@ -85,8 +98,7 @@ CREATE TABLE IF NOT EXISTS change_preference_log (
     product_id UUID REFERENCES products(id) NOT NULL,
     old_preferred_tool scraping_tool,
     new_preferred_tool scraping_tool NOT NULL,
-    changed_by TEXT,
-    -- e.g., admin ID or username
+    changed_by UUID REFERENCES users(id),
     changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

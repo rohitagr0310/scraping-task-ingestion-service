@@ -5,11 +5,8 @@ to be reused across all scraping tools.
 """
 
 import psycopg2
-from psycopg2 import sql
 from psycopg2.extras import execute_batch, Json
 from typing import Dict, List
-
-from constants.db_constants import TableNames
 from config.environment_config import EnvironmentConfig
 
 
@@ -33,58 +30,6 @@ class DatabaseUtils:
         if self.conn:
             self.conn.close()
 
-    def bulk_insert_products(
-        self,
-        table_name: str,
-        products: List[Dict],
-        run_id: str,
-    ) -> bool:
-        """Bulk insert products into the specified table.
-
-        :params: table_name (str): Name of the target table.
-        :params: products (List[Dict]): List of product dictionaries.
-        :params: run_id (str): UUID string of the scraper run.
-
-        :rtype: bool
-        :returns: True if insert was successful, False otherwise.
-        """
-
-        if not products:
-            return False
-
-        if table_name not in [t.value for t in TableNames]:
-            raise ValueError(f"Invalid table name: {table_name}")
-
-        for product in products:
-            if "highlights" in product and product["highlights"] is not None:
-                product["highlights"] = Json(product["highlights"])
-
-        query = sql.SQL("""
-            INSERT INTO {table} (
-                url, name, price, discount_percent,
-                rating, rating_count, review_count,
-                image_url, highlights, description, run_id
-            )
-            VALUES (
-                %(url)s, %(name)s, %(price)s, %(discount_percent)s,
-                %(rating)s, %(rating_count)s, %(review_count)s,
-                %(image_url)s, %(highlights)s, %(description)s, %(run_id)s
-            )
-        """).format(table=sql.Identifier(table_name))
-
-        for product in products:
-            product["run_id"] = run_id
-
-        try:
-            cursor = self.conn.cursor()
-            execute_batch(cursor, query, products)
-            self.conn.commit()
-            return True
-
-        except Exception:
-            self.conn.rollback()
-            return False
-
     def bulk_insert_activity_logs(
         self,
         logs: List[Dict],
@@ -102,20 +47,25 @@ class DatabaseUtils:
         if not logs:
             return False
 
+        import uuid
+
         for log in logs:
             log["product"] = Json(log.get("product"))
             log["retry_count"] = log.get("retry_count", 0)
             log["human_review_flag"] = log.get("human_review_flag", False)
             log["run_id"] = run_id
+            log["id"] = str(uuid.uuid4())  # Explicitly generate UUID
 
         query = """
             INSERT INTO activity_log (
-                tool_used, activity_type, product,
-                product_url, retry_count, human_review_flag, run_id
+                id, tool_used, activity_type, product,
+                product_url, retry_count, human_review_flag, run_id,
+                created_at, updated_at
             )
             VALUES (
-                %(tool_used)s, %(activity_type)s, %(product)s,
-                %(product_url)s, %(retry_count)s, %(human_review_flag)s, %(run_id)s
+                %(id)s, %(tool_used)s, %(activity_type)s, %(product)s,
+                %(product_url)s, %(retry_count)s, %(human_review_flag)s, %(run_id)s,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             )
         """
 
@@ -125,20 +75,27 @@ class DatabaseUtils:
             self.conn.commit()
             return True
 
-        except Exception:
+        except Exception as e:
+            print(f"Error inserting activity logs: {e}")
             self.conn.rollback()
             return False
 
-    def get_all_product_urls(self) -> set[str]:
-        """Get all product URLs from the products table.
+    def get_product_urls_for_tool(self, tool_used: str) -> set[str]:
+        """Get product URLs that have been scraped by a specific tool.
 
-        :return: Set of URLs.
+        :param tool_used: Tool identifier (e.g., 'BEAUTIFULSOUP').
+        :return: Set of URLs scraped by this tool.
         """
-        query = "SELECT url FROM products"
+        query = """
+            SELECT DISTINCT p.url
+            FROM products p
+            JOIN product_descriptions pd ON p.id = pd.product_id
+            WHERE pd.tool_used = %s
+        """
 
         try:
             cursor = self.conn.cursor()
-            cursor.execute(query)
+            cursor.execute(query, (tool_used,))
             urls = {row[0] for row in cursor.fetchall()}
             return urls
         except Exception:
@@ -235,6 +192,89 @@ class DatabaseUtils:
             self.conn.rollback()
             return False
 
+    def delete_activity_logs_for_product(
+        self,
+        product_url: str,
+        tool_used: str,
+    ) -> bool:
+        """Delete activity log entries for a given product URL and tool.
+
+        :params: product_url (str): URL of the product.
+        :params: tool_used (str): Tool that attempted the scrape.
+
+        :rtype: bool
+        :returns: True if deletion was successful, False otherwise.
+        """
+
+        delete_query = """
+            DELETE FROM activity_log
+            WHERE product_url = %s AND tool_used = %s
+        """
+
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(delete_query, (product_url, tool_used))
+            self.conn.commit()
+            return True
+
+        except Exception:
+            self.conn.rollback()
+            return False
+
+    def get_or_create_product_id(self, url: str) -> str:
+        """Get the product_id for a URL, or create a new product if it doesn't exist.
+
+        :param url: Product URL.
+        :return: UUID string of the product_id.
+        """
+        import uuid
+
+        # First try to get existing product
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT id FROM products WHERE url = %s", (url,))
+        result = cursor.fetchone()
+        if result:
+            return str(result[0])
+
+        # If not exists, insert new one with explicit UUID
+        product_id = str(uuid.uuid4())
+        try:
+            cursor.execute(
+                "INSERT INTO products (id, url, created_at, updated_at) VALUES (%s, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                (product_id, url),
+            )
+            self.conn.commit()
+            return product_id
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def set_preferred_for_product(self, product_id: str, tool_used: str) -> bool:
+        """Set is_preferred=True for the given tool and False for others.
+
+        :param product_id: UUID of the product.
+        :param tool_used: Tool to prefer.
+        :return: True if successful.
+        """
+        try:
+            cursor = self.conn.cursor()
+            # First, set all to False
+            cursor.execute(
+                "UPDATE product_descriptions SET is_preferred = FALSE WHERE product_id = %s",
+                (product_id,),
+            )
+            # Then set the preferred one
+            cursor.execute(
+                "UPDATE product_descriptions SET is_preferred = TRUE WHERE product_id = %s AND tool_used = %s",
+                (product_id, tool_used),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Error updating preferred product: {e}")
+            self.conn.rollback()
+            return False
+
     def insert_scraper_run_metadata(
         self,
         run_metadata: Dict,
@@ -252,13 +292,15 @@ class DatabaseUtils:
                 id, tool_used, run_type,
                 started_at, completed_at,
                 total_attempted, total_succeeded,
-                total_failed, execution_time_seconds, items_per_minute
+                total_failed, execution_time_seconds, items_per_minute,
+                created_at, updated_at
             )
             VALUES (
                 %(id)s, %(tool_used)s, %(run_type)s,
                 %(started_at)s, %(completed_at)s,
                 %(total_attempted)s, %(total_succeeded)s,
-                %(total_failed)s, %(execution_time_seconds)s, %(items_per_minute)s
+                %(total_failed)s, %(execution_time_seconds)s, %(items_per_minute)s,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             )
         """
 
@@ -268,7 +310,8 @@ class DatabaseUtils:
             self.conn.commit()
             return True
 
-        except Exception:
+        except Exception as e:
+            print(f"Error inserting run metadata: {e}")
             self.conn.rollback()
             return False
 
@@ -328,63 +371,6 @@ class DatabaseUtils:
             self.conn.rollback()
             return False
 
-    def delete_activity_logs_for_product(
-        self,
-        product_url: str,
-        tool_used: str,
-    ) -> bool:
-        """Delete activity log entries for a given product URL and tool.
-
-        :params: product_url (str): URL of the product.
-        :params: tool_used (str): Tool that attempted the scrape.
-
-        :rtype: bool
-        :returns: True if deletion was successful, False otherwise.
-        """
-
-        delete_query = """
-            DELETE FROM activity_log
-            WHERE product_url = %s AND tool_used = %s
-        """
-
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute(delete_query, (product_url, tool_used))
-            self.conn.commit()
-            return True
-
-        except Exception:
-            self.conn.rollback()
-            return False
-
-    def get_or_create_product_id(self, url: str) -> str:
-        """Get the product_id for a URL, or create a new product if it doesn't exist.
-
-        :param url: Product URL.
-        :return: UUID string of the product_id.
-        """
-        query = """
-            INSERT INTO products (url)
-            VALUES (%s)
-            ON CONFLICT (url) DO NOTHING
-            RETURNING id
-        """
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute(query, (url,))
-            result = cursor.fetchone()
-            if result:
-                product_id = str(result[0])
-            else:
-                # If no RETURNING, fetch existing
-                cursor.execute("SELECT id FROM products WHERE url = %s", (url,))
-                product_id = str(cursor.fetchone()[0])
-            self.conn.commit()
-            return product_id
-        except Exception:
-            self.conn.rollback()
-            raise
-
     def insert_product_description(
         self,
         product_id: str,
@@ -402,6 +388,8 @@ class DatabaseUtils:
         :param is_preferred: Whether this is the preferred description.
         :return: True if successful.
         """
+        import uuid
+
         # Check if description exists
         check_query = """
             SELECT id FROM product_descriptions
@@ -442,22 +430,25 @@ class DatabaseUtils:
                 )
                 self.conn.commit()
                 return True
-            except Exception:
+            except Exception as e:
+                print(f"Error updating product description: {e}")
                 self.conn.rollback()
                 return False
         else:
-            # Insert
+            # Insert with explicit UUID
+            description_id = str(uuid.uuid4())
             insert_query = """
                 INSERT INTO product_descriptions (
-                    product_id, tool_used, run_id, name, price, discount_percent,
+                    id, product_id, tool_used, run_id, name, price, discount_percent,
                     rating, rating_count, review_count, image_url, highlights,
-                    description, is_preferred
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    description, is_preferred, scraped_at, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             """
             try:
                 cursor.execute(
                     insert_query,
                     (
+                        description_id,
                         product_id,
                         tool_used,
                         run_id,
@@ -475,34 +466,10 @@ class DatabaseUtils:
                 )
                 self.conn.commit()
                 return True
-            except Exception:
+            except Exception as e:
+                print(f"Error inserting product description: {e}")
                 self.conn.rollback()
                 return False
-
-    def set_preferred_for_product(self, product_id: str, tool_used: str) -> bool:
-        """Set is_preferred=True for the given tool and False for others.
-
-        :param product_id: UUID of the product.
-        :param tool_used: Tool to prefer.
-        :return: True if successful.
-        """
-        try:
-            cursor = self.conn.cursor()
-            # First, set all to False
-            cursor.execute(
-                "UPDATE product_descriptions SET is_preferred = FALSE WHERE product_id = %s",
-                (product_id,),
-            )
-            # Then set the preferred one
-            cursor.execute(
-                "UPDATE product_descriptions SET is_preferred = TRUE WHERE product_id = %s AND tool_used = %s",
-                (product_id, tool_used),
-            )
-            self.conn.commit()
-            return True
-        except Exception:
-            self.conn.rollback()
-            return False
 
     def has_product_descriptions(self, product_id: str) -> bool:
         """Check if a product has any descriptions.
