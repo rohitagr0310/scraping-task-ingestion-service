@@ -129,18 +129,12 @@ class DatabaseUtils:
             self.conn.rollback()
             return False
 
-    def get_all_product_urls(self, table_name: str) -> set[str]:
-        """Get all product URLs from the specified table.
+    def get_all_product_urls(self) -> set[str]:
+        """Get all product URLs from the products table.
 
-        :param table_name: Name of the table to query.
         :return: Set of URLs.
         """
-        if table_name not in [t.value for t in TableNames]:
-            raise ValueError(f"Invalid table name: {table_name}")
-
-        query = sql.SQL("SELECT url FROM {table}").format(
-            table=sql.Identifier(table_name)
-        )
+        query = "SELECT url FROM products"
 
         try:
             cursor = self.conn.cursor()
@@ -361,4 +355,165 @@ class DatabaseUtils:
 
         except Exception:
             self.conn.rollback()
+            return False
+
+    def get_or_create_product_id(self, url: str) -> str:
+        """Get the product_id for a URL, or create a new product if it doesn't exist.
+
+        :param url: Product URL.
+        :return: UUID string of the product_id.
+        """
+        query = """
+            INSERT INTO products (url)
+            VALUES (%s)
+            ON CONFLICT (url) DO NOTHING
+            RETURNING id
+        """
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(query, (url,))
+            result = cursor.fetchone()
+            if result:
+                product_id = str(result[0])
+            else:
+                # If no RETURNING, fetch existing
+                cursor.execute("SELECT id FROM products WHERE url = %s", (url,))
+                product_id = str(cursor.fetchone()[0])
+            self.conn.commit()
+            return product_id
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def insert_product_description(
+        self,
+        product_id: str,
+        tool_used: str,
+        run_id: str,
+        product_data: Dict,
+        is_preferred: bool,
+    ) -> bool:
+        """Insert or update a product description.
+
+        :param product_id: UUID of the product.
+        :param tool_used: Tool that scraped it.
+        :param run_id: UUID of the run.
+        :param product_data: Dict with product fields.
+        :param is_preferred: Whether this is the preferred description.
+        :return: True if successful.
+        """
+        # Check if description exists
+        check_query = """
+            SELECT id FROM product_descriptions
+            WHERE product_id = %s AND tool_used = %s
+        """
+        cursor = self.conn.cursor()
+        cursor.execute(check_query, (product_id, tool_used))
+        exists = cursor.fetchone()
+
+        if exists:
+            # Update
+            update_query = """
+                UPDATE product_descriptions
+                SET name = %s, price = %s, discount_percent = %s,
+                    rating = %s, rating_count = %s, review_count = %s,
+                    image_url = %s, highlights = %s, description = %s,
+                    is_preferred = %s, scraped_at = NOW(), run_id = %s
+                WHERE product_id = %s AND tool_used = %s
+            """
+            try:
+                cursor.execute(
+                    update_query,
+                    (
+                        product_data.get("name"),
+                        product_data.get("price"),
+                        product_data.get("discount_percent"),
+                        product_data.get("rating"),
+                        product_data.get("rating_count"),
+                        product_data.get("review_count"),
+                        product_data.get("image_url"),
+                        Json(product_data.get("highlights")),
+                        product_data.get("description"),
+                        is_preferred,
+                        run_id,
+                        product_id,
+                        tool_used,
+                    ),
+                )
+                self.conn.commit()
+                return True
+            except Exception:
+                self.conn.rollback()
+                return False
+        else:
+            # Insert
+            insert_query = """
+                INSERT INTO product_descriptions (
+                    product_id, tool_used, run_id, name, price, discount_percent,
+                    rating, rating_count, review_count, image_url, highlights,
+                    description, is_preferred
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """
+            try:
+                cursor.execute(
+                    insert_query,
+                    (
+                        product_id,
+                        tool_used,
+                        run_id,
+                        product_data.get("name"),
+                        product_data.get("price"),
+                        product_data.get("discount_percent"),
+                        product_data.get("rating"),
+                        product_data.get("rating_count"),
+                        product_data.get("review_count"),
+                        product_data.get("image_url"),
+                        Json(product_data.get("highlights")),
+                        product_data.get("description"),
+                        is_preferred,
+                    ),
+                )
+                self.conn.commit()
+                return True
+            except Exception:
+                self.conn.rollback()
+                return False
+
+    def set_preferred_for_product(self, product_id: str, tool_used: str) -> bool:
+        """Set is_preferred=True for the given tool and False for others.
+
+        :param product_id: UUID of the product.
+        :param tool_used: Tool to prefer.
+        :return: True if successful.
+        """
+        try:
+            cursor = self.conn.cursor()
+            # First, set all to False
+            cursor.execute(
+                "UPDATE product_descriptions SET is_preferred = FALSE WHERE product_id = %s",
+                (product_id,),
+            )
+            # Then set the preferred one
+            cursor.execute(
+                "UPDATE product_descriptions SET is_preferred = TRUE WHERE product_id = %s AND tool_used = %s",
+                (product_id, tool_used),
+            )
+            self.conn.commit()
+            return True
+        except Exception:
+            self.conn.rollback()
+            return False
+
+    def has_product_descriptions(self, product_id: str) -> bool:
+        """Check if a product has any descriptions.
+
+        :param product_id: UUID of the product.
+        :return: True if has descriptions.
+        """
+        query = "SELECT 1 FROM product_descriptions WHERE product_id = %s LIMIT 1"
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(query, (product_id,))
+            return cursor.fetchone() is not None
+        except Exception:
             return False

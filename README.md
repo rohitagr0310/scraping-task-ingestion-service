@@ -339,8 +339,8 @@ TOTAL                                                            2200    610    
 
    ```sql
    CREATE USER scrapping_user WITH PASSWORD 'scrapping_password';
-   CREATE DATABASE scrapping_task;
-   GRANT ALL PRIVILEGES ON DATABASE scrapping_task TO scrapping_user;
+   CREATE DATABASE scrapping_task_db;
+   GRANT ALL PRIVILEGES ON DATABASE scrapping_task_db TO scrapping_user;
    ```
 
    exit psql:
@@ -350,7 +350,7 @@ TOTAL                                                            2200    610    
    ```
 
    ```bash
-   psql -U scrapping_user -d scrapping_task -f database/schema.sql
+   psql -U scrapping_user -d scrapping_task_db -f database/schema.sql
    ```
 
 5. Configure environment variables by copying `.env.example` to `.env` and updating the values.

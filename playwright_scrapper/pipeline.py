@@ -35,7 +35,6 @@ class PlaywrightPipeline:
         self.logger = (
             get_logger(__name__, run_id=str(run_id)) if run_id else get_logger(__name__)
         )
-        self.table_name = TableNames.PLAYWRIGHT_SCRAPED_PRODUCTS.value
         self.product_buffer: List[Dict] = []
         self.activity_buffer: List[Dict] = []
         self.stats = {
@@ -57,7 +56,7 @@ class PlaywrightPipeline:
         :rtype: set[str]
         :returns: Set of existing product URLs.
         """
-        product_urls = self.db.get_all_product_urls(self.table_name)
+        product_urls = self.db.get_all_product_urls()
         activity_urls = self.db.get_all_activity_urls_for_tool(
             ToolTypes.PLAYWRIGHT.value
         )
@@ -172,34 +171,37 @@ class PlaywrightPipeline:
         self._flush_activities()
 
     def _flush_products(self) -> None:
-        """Flush product buffer to database in batches."""
+        """Flush product buffer to database."""
 
         if not self.product_buffer:
             self.logger.info("No products to flush.")
             return
 
-        batch_size = BatchSizes.PRODUCT_BATCH_SIZE
         total_products = len(self.product_buffer)
-
         self.logger.info(f"Flushing {total_products} products to database...")
 
-        for i in range(0, total_products, batch_size):
-            batch = self.product_buffer[i : i + batch_size]
-
+        for product in self.product_buffer:
             if not self.run_id:
-                self.logger.error(
-                    "run_id is not set; cannot insert products with run metadata"
+                self.logger.error("run_id is not set; cannot insert products")
+                self.stats["failed_batches"] += 1
+                continue
+            try:
+                product_id = self.db.get_or_create_product_id(product["url"])
+                is_preferred = not self.db.has_product_descriptions(product_id)
+                success = self.db.insert_product_description(
+                    product_id=product_id,
+                    tool_used=ToolTypes.PLAYWRIGHT.value,
+                    run_id=self.run_id,
+                    product_data=product,
+                    is_preferred=is_preferred,
                 )
-                success = False
-            else:
-                success = self.db.bulk_insert_products(
-                    self.table_name, batch, self.run_id
-                )
-
-            if success:
-                self.logger.info(f"Inserted batch of {len(batch)} products")
-            else:
-                self.logger.error(f"Failed to insert batch starting at index {i}")
+                if success:
+                    self.logger.info(f"Inserted product {product['url']}")
+                else:
+                    self.logger.error(f"Failed to insert product {product['url']}")
+                    self.stats["failed_batches"] += 1
+            except Exception as e:
+                self.logger.error(f"Error processing product {product.get('url')}: {e}")
                 self.stats["failed_batches"] += 1
 
         self.product_buffer.clear()

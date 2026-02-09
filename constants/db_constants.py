@@ -11,7 +11,8 @@ ENV_PATH = os.path.join(ROOT_DIR, "..", ".env")
 class TableNames(str, Enum):
     """Enumeration of database table names."""
 
-    BS4_SCRAPED_PRODUCTS = "snapdeal_bs4_products"
-    SCRAPY_SCRAPED_PRODUCTS = "snapdeal_scrapy_products"
-    PLAYWRIGHT_SCRAPED_PRODUCTS = "snapdeal_playwright_products"
-    SELENIUM_SCRAPED_PRODUCTS = "snapdeal_selenium_products"
+    PRODUCTS = "products"
+    PRODUCT_DESCRIPTIONS = "product_descriptions"
+    SCRAPER_RUNS_METADATA = "scraper_runs_metadata"
+    ACTIVITY_LOG = "activity_log"
+    CHANGE_PREFERENCE_LOG = "change_preference_log"
