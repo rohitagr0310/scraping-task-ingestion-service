@@ -39,15 +39,16 @@ class SnapdealCategorySpider(scrapy.Spider):
 
         # For fresh mode: get URLs from both product table AND activity_log
         if not self.is_fallback_mode:
-            product_urls = self.db.get_all_product_urls(self.table_name)
+            product_urls = self.db.get_product_urls_for_tool(ToolTypes.SCRAPY.value)
             activity_urls = self.db.get_all_activity_urls_for_tool(
                 ToolTypes.SCRAPY.value
             )
             self.existing_urls = product_urls.union(activity_urls)
 
             self.logger.info(
-                f"Fresh mode: Found {len(product_urls)} product URLs and "
-                f"{len(activity_urls)} activity URLs (total unique={len(self.existing_urls)})"
+                f"Fresh mode: Found {len(product_urls)} existing products and "
+                f"{len(activity_urls)} activity URLs for {ToolTypes.SCRAPY.value} "
+                f"(total unique={len(self.existing_urls)})"
             )
 
             # Minimal state to collect NEW URLs first, then parse

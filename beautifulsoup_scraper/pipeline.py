@@ -52,16 +52,16 @@ class BeautifulSoupPipeline:
     def get_existing_urls(self) -> set[str]:
         """Get all existing product URLs for this tool from database.
 
-        This includes URLs that have been successfully scraped into the
-        products table as well as URLs that appear in the activity_log for this
-        tool (previous failures). Fresh runs should only target URLs that are
-        not present in either place; failed URLs are handled by fallback runs.
+        This includes URLs that have been successfully scraped by this tool
+        as well as URLs that appear in the activity_log for this tool (previous failures).
+        Fresh runs should only target URLs that are not present in either place;
+        failed URLs are handled by fallback runs.
 
         :rtype: set[str]
-        :returns: Set of existing product URLs.
+        :returns: Set of existing product URLs for this tool.
         """
 
-        product_urls = self.db.get_all_product_urls()
+        product_urls = self.db.get_product_urls_for_tool(ToolTypes.BEAUTIFULSOUP.value)
         activity_urls = self.db.get_all_activity_urls_for_tool(
             ToolTypes.BEAUTIFULSOUP.value
         )
@@ -69,7 +69,7 @@ class BeautifulSoupPipeline:
 
         self.logger.info(
             f"Found {len(product_urls)} existing products and "
-            f"{len(activity_urls)} activity-log URLs in database "
+            f"{len(activity_urls)} activity-log URLs for {ToolTypes.BEAUTIFULSOUP.value} "
             f"(total unique={len(existing_urls)})"
         )
         return existing_urls
