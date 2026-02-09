@@ -16,3 +16,4 @@ class TableNames(str, Enum):
     SCRAPER_RUNS_METADATA = "scraper_runs_metadata"
     ACTIVITY_LOG = "activity_log"
     CHANGE_PREFERENCE_LOG = "change_preference_log"
+    USERS = "users"
