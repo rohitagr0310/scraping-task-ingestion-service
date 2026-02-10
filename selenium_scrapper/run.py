@@ -15,7 +15,6 @@ from constants.constants import MAX_PRODUCTS_PER_RUN, HEADLESS, RunTypes, ToolTy
 from utility.logging_utils import get_logger
 from utility.time_utils import time_operation
 
-
 run_id = uuid.uuid4()
 logger = get_logger(__name__, run_id=str(run_id))
 

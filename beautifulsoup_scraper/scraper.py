@@ -23,7 +23,6 @@ from constants.constants import (
 )
 from utility.logging_utils import get_logger
 
-
 session = requests.Session()
 session.headers.update(
     {
