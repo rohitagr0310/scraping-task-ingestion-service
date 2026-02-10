@@ -8,37 +8,7 @@ import psycopg2
 from psycopg2.extras import execute_batch, Json
 from typing import Dict, List
 from config.environment_config import EnvironmentConfig
-from urllib.parse import urlparse, urlunparse
-
-
-def normalize_product_url(url: str) -> str:
-    """Normalize product URL by removing fragments and unnecessary query params.
-    
-    This ensures that URLs like:
-    - https://example.com/product/123
-    - https://example.com/product/123#section
-    - https://example.com/product/123?utm_source=xyz
-    
-    Are all treated as the same product.
-    
-    :param url: Raw product URL
-    :return: Normalized URL without fragment or tracking parameters
-    """
-    if not url:
-        return url
-    
-    parsed = urlparse(url)
-    # Remove fragment (the #... part) and keep only the base URL
-    # We keep query params as they might be essential for product identification
-    normalized = urlunparse((
-        parsed.scheme,
-        parsed.netloc,
-        parsed.path,
-        parsed.params,
-        parsed.query,
-        ''  # Remove fragment
-    ))
-    return normalized
+from utility.url_utility import URLUtility
 
 
 class DatabaseUtils:
@@ -88,7 +58,9 @@ class DatabaseUtils:
             log["id"] = str(uuid.uuid4())  # Explicitly generate UUID
             # Normalize product URL
             if "product_url" in log:
-                log["product_url"] = normalize_product_url(log["product_url"])
+                log["product_url"] = URLUtility.normalize_product_url(
+                    log["product_url"]
+                )
 
         query = """
             INSERT INTO activity_log (
@@ -204,8 +176,8 @@ class DatabaseUtils:
         :rtype: bool
         :returns: True if update was successful, False otherwise.
         """
-        
-        normalized_url = normalize_product_url(product_url)
+
+        normalized_url = URLUtility.normalize_product_url(product_url)
 
         update_query = """
             UPDATE activity_log
@@ -241,8 +213,8 @@ class DatabaseUtils:
         :rtype: bool
         :returns: True if deletion was successful, False otherwise.
         """
-        
-        normalized_url = normalize_product_url(product_url)
+
+        normalized_url = URLUtility.normalize_product_url(product_url)
 
         delete_query = """
             DELETE FROM activity_log
@@ -268,7 +240,7 @@ class DatabaseUtils:
         import uuid
 
         # Normalize URL to avoid duplicates
-        normalized_url = normalize_product_url(url)
+        normalized_url = URLUtility.normalize_product_url(url)
 
         # First try to get existing product
         cursor = self.conn.cursor()
