@@ -15,7 +15,6 @@ from constants.constants import (
     ToolTypes,
 )
 from database.db import DatabaseUtils
-from constants.db_constants import TableNames
 
 
 class SnapdealCategorySpider(scrapy.Spider):
@@ -35,7 +34,6 @@ class SnapdealCategorySpider(scrapy.Spider):
         self.is_fallback_mode = fallback and fallback.lower() == "true"
 
         self.db = DatabaseUtils()
-        self.table_name = TableNames.SCRAPY_SCRAPED_PRODUCTS.value
 
         # For fresh mode: get URLs from both product table AND activity_log
         if not self.is_fallback_mode:
