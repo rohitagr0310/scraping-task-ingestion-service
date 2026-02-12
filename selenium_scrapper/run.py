@@ -121,6 +121,10 @@ def run_fallback_scraper(pipeline: SeleniumPipeline, scraper: SnapdealScraper):
 
 
 def main():
+    pipeline = None
+    total_attempted = 0
+    total_succeeded = 0
+
     args = parse_args()
 
     run_type = RunTypes.FALLBACK.value if args.fallback else RunTypes.FRESH.value
@@ -134,10 +138,6 @@ def main():
         return
 
     logger.info(f"Run metadata inserted for run_id: {run_id}")
-
-    pipeline = None
-    total_attempted = 0
-    total_succeeded = 0
 
     try:
         with time_operation("Selenium Scraping Operation", run_id=str(run_id)) as timer:
