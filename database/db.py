@@ -217,8 +217,9 @@ class DatabaseUtils:
         normalized_url = URLUtility.normalize_product_url(product_url)
 
         delete_query = """
-            DELETE FROM activity_log
-            WHERE product_url = %s AND tool_used = %s
+            UPDATE activity_log
+            SET deleted_at = CURRENT_TIMESTAMP
+            WHERE product_url = %s AND tool_used = %s AND deleted_at IS NULL
         """
 
         try:
