@@ -19,7 +19,6 @@ from utility.logging_utils import get_logger
 from utility.time_utils import time_operation
 from constants.constants import MAX_PRODUCTS_PER_RUN, RunTypes, ToolTypes
 
-
 # Generate unique run ID
 run_id = uuid.uuid4()
 

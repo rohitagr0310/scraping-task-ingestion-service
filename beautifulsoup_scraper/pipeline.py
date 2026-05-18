@@ -11,7 +11,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from constants.constants import BatchSizes, ToolTypes, ActivityTypes
 from database.db import DatabaseUtils
-from constants.db_constants import TableNames
 from utility.logging_utils import get_logger
 
 
@@ -31,7 +30,6 @@ class BeautifulSoupPipeline:
         self.db = DatabaseUtils()
         self.run_id = run_id
         self.logger = get_logger(__name__, run_id=str(run_id))
-        self.table_name = TableNames.BS4_SCRAPED_PRODUCTS.value
         self.product_buffer = []
         self.activity_buffer = []
         self.stats = {
@@ -54,16 +52,16 @@ class BeautifulSoupPipeline:
     def get_existing_urls(self) -> set[str]:
         """Get all existing product URLs for this tool from database.
 
-        This includes URLs that have been successfully scraped into the
-        products table as well as URLs that appear in the activity_log for this
-        tool (previous failures). Fresh runs should only target URLs that are
-        not present in either place; failed URLs are handled by fallback runs.
+        This includes URLs that have been successfully scraped by this tool
+        as well as URLs that appear in the activity_log for this tool (previous failures).
+        Fresh runs should only target URLs that are not present in either place;
+        failed URLs are handled by fallback runs.
 
         :rtype: set[str]
-        :returns: Set of existing product URLs.
+        :returns: Set of existing product URLs for this tool.
         """
 
-        product_urls = self.db.get_all_product_urls(self.table_name)
+        product_urls = self.db.get_product_urls_for_tool(ToolTypes.BEAUTIFULSOUP.value)
         activity_urls = self.db.get_all_activity_urls_for_tool(
             ToolTypes.BEAUTIFULSOUP.value
         )
@@ -71,7 +69,7 @@ class BeautifulSoupPipeline:
 
         self.logger.info(
             f"Found {len(product_urls)} existing products and "
-            f"{len(activity_urls)} activity-log URLs in database "
+            f"{len(activity_urls)} activity-log URLs for {ToolTypes.BEAUTIFULSOUP.value} "
             f"(total unique={len(existing_urls)})"
         )
         return existing_urls
@@ -183,28 +181,33 @@ class BeautifulSoupPipeline:
         self._flush_activities()
 
     def _flush_products(self) -> None:
-        """Flush product buffer to database in batches."""
+        """Flush product buffer to database."""
 
         if not self.product_buffer:
             self.logger.info("No products to flush.")
             return
 
-        batch_size = BatchSizes.PRODUCT_BATCH_SIZE
         total_products = len(self.product_buffer)
-
         self.logger.info(f"Flushing {total_products} products to database...")
 
-        for i in range(0, total_products, batch_size):
-            batch = self.product_buffer[i : i + batch_size]
-            success = self.db.bulk_insert_products(
-                table_name=self.table_name,
-                products=batch,
-                run_id=self.run_id,  # Pass run_id
-            )
-            if success:
-                self.logger.info(f"Inserted batch of {len(batch)} products")
-            else:
-                self.logger.error(f"Failed to insert batch starting at index {i}")
+        for product in self.product_buffer:
+            try:
+                product_id = self.db.get_or_create_product_id(product["url"])
+                is_preferred = not self.db.has_product_descriptions(product_id)
+                success = self.db.insert_product_description(
+                    product_id=product_id,
+                    tool_used=ToolTypes.BEAUTIFULSOUP.value,
+                    run_id=self.run_id,
+                    product_data=product,
+                    is_preferred=is_preferred,
+                )
+                if success:
+                    self.logger.info(f"Inserted product {product['url']}")
+                else:
+                    self.logger.error(f"Failed to insert product {product['url']}")
+                    self.stats["failed_batches"] += 1
+            except Exception as e:
+                self.logger.error(f"Error processing product {product.get('url')}: {e}")
                 self.stats["failed_batches"] += 1
 
         self.product_buffer.clear()

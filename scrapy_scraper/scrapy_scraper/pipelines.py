@@ -33,7 +33,6 @@ class ScrapyScraperPipeline:
         """
         self.logger = logging.getLogger(__name__)
         self.db = DatabaseUtils()
-        self.table_name = TableNames.SCRAPY_SCRAPED_PRODUCTS.value
 
         # Get run_id from spider
         self.run_id = getattr(spider, "run_id", "unknown")
@@ -53,7 +52,7 @@ class ScrapyScraperPipeline:
             "activities_logged": 0,  # Total activities (failures)
             "failed_batches": 0,  # DB insert failures
         }
-        
+
         # Track start time for execution time calculation
         self.start_time = datetime.now()
 
@@ -233,18 +232,25 @@ class ScrapyScraperPipeline:
             return
 
         self.logger.info(f"Flushing {len(self.product_buffer)} products to database.")
-        success = self.db.bulk_insert_products(
-            table_name=self.table_name,
-            products=self.product_buffer,
-            run_id=self.run_id,
-        )
-        if success:
-            self.logger.info(
-                f"Successfully inserted {len(self.product_buffer)} products."
-            )
-        else:
-            self.logger.error(f"Failed to insert {len(self.product_buffer)} products.")
-            self.stats["failed_batches"] += 1
+        for product in self.product_buffer:
+            try:
+                product_id = self.db.get_or_create_product_id(product["url"])
+                is_preferred = not self.db.has_product_descriptions(product_id)
+                success = self.db.insert_product_description(
+                    product_id=product_id,
+                    tool_used=ToolTypes.SCRAPY.value,
+                    run_id=self.run_id,
+                    product_data=product,
+                    is_preferred=is_preferred,
+                )
+                if success:
+                    self.logger.info(f"Inserted product {product['url']}")
+                else:
+                    self.logger.error(f"Failed to insert product {product['url']}")
+                    self.stats["failed_batches"] += 1
+            except Exception as e:
+                self.logger.error(f"Error processing product {product.get('url')}: {e}")
+                self.stats["failed_batches"] += 1
         self.product_buffer.clear()
 
     def _flush_activity_logs(self):
